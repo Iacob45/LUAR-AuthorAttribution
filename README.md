@@ -21,37 +21,59 @@ bash scripts/setup_linux.sh
 ```
 
 1. Wait for `Uvicorn running on http://127.0.0.1:8000`. The terminal prints the detected GPU and the result of a 512-dimensional CUDA embedding check. A fresh installation starts with zero authors and both classifiers unavailable.
-2. Import [postman/PAN18.postman_collection.json](postman/PAN18.postman_collection.json) into Postman Desktop. In **Import authors and train**, open **1. Import PAN18 references**. Select `data/pan18.zip` in the required `archive` field under **Body → form-data**. Keep the defaults for 40 English authors across both splits, or choose `split=test` for 20 authors. Send the request and poll **2** until `completed`.
+2. Import [postman/PAN18.postman_collection.json](postman/PAN18.postman_collection.json) into Postman Desktop. Under **Import authors and train**, open **1. Import PAN18 references**. Send the JSON as supplied for 40 English authors across both splits, or change `"split"` to `"test"` for 20 authors. Poll **2** until `completed`.
 3. Use **3** to list authors. Cosine prediction is available immediately. To enable the two logistic methods, send **4. Train both classifiers**, poll **5** until `completed`, then repeat **3** to verify both readiness flags.
-4. Benchmarks work independently of import and training. To evaluate PAN18, send **1A** in **Benchmark PAN18, PAN20 or Gutenberg**, poll **2** until `completed`, then send **3** to retrieve the CSV. This takes 16 scenarios. The API also saves the file in `output/benchmarks/`. Requests **1C** and **1D** require [optional PAN20 setup](#optional-pan20-on-linux). For **1E**, [prepare Gutenberg](#prepare-the-project-gutenberg-corpus) first.
+4. Benchmarks work independently of import and training. To evaluate PAN18, send **1A** in **Benchmark PAN18, PAN20 or Gutenberg**, poll **2** until `completed`, then send **3** to retrieve the CSV. This takes 16 scenarios. The API also saves the file in `output/benchmarks/`. Requests **1C** and **1D** require [optional PAN20 setup](#prepare-pan20). For **1E**, [prepare Gutenberg](#prepare-the-project-gutenberg-corpus) first.
 
-**What setup changes.** [The installer](scripts/setup_linux.sh) verifies a pinned uv download, creates `venv/attribution-linux/` with CPython 3.9 and installs the [locked API dependencies](requirements-linux.txt). It can use an existing Python 3.9 or fetch 3.9.25 under `venv/`. It verifies the LUAR weights and [PAN18 archive](https://zenodo.org/records/3737849) by SHA-256. It skips PAN20 and the original trainer. The [encoder check](attribution/encoder.py) processes a single sample sentence in memory. Setup leaves enrollment and training to the user.
+**What setup changes.** [The installer](scripts/setup_linux.sh) verifies a pinned uv download, creates `venv/attribution-linux/` with CPython 3.9 and installs the [locked API dependencies](requirements-linux.txt). It can use an existing Python 3.9 or fetch 3.9.25 under `venv/`. It verifies the LUAR weights and [prepares PAN18](#prepare-pan18) in `data/pan18/`. Gutenberg, PAN20 and the original trainer are optional and excluded from Linux setup. The [encoder check](attribution/encoder.py) processes a single sample sentence in memory. Setup leaves enrollment and training to the user.
 
-**Restart and recovery.** Stop with **Ctrl+C**. Start again with `venv/attribution-linux/bin/python main.py`. Rerunning setup reuses verified downloads. Startup restores any existing authors and compatible classifiers from `output/attribution/`. For manual test files use `venv/attribution-linux/bin/python -m attribution.manual_testing`.
+**Restart and recovery.** Stop with **Ctrl+C**. Start again with `venv/attribution-linux/bin/python main.py`. Rerunning setup reuses verified downloads. Startup restores any existing authors and compatible classifiers from `output/attribution/`. The [manual PAN18 examples](#use-pan18-files-for-manual-tests) use the same files as the benchmark.
 
 If installation stops, check the reported file or driver, free space and port 8000. Downloads require access to GitHub releases, PyPI, PyTorch, Hugging Face and Zenodo. The API binds to loopback and has no authentication. Keep this demo local because [Python 3.9 has reached end of life](https://devguide.python.org/versions/).
 
 To run the full test suite including CUDA in a separate terminal, use `LUAR_GPU_TEST=1 venv/attribution-linux/bin/python -m unittest discover -s tests`. The tests use temporary collections.
 
-### Optional PAN20 on Linux
+## Prepare datasets
 
-Only the PAN20 scalability benchmark needs these files. In another terminal, run **one** of the following commands from the repository root.
+Run setup on the API machine from the repository root using the project interpreter. Each script prepares files independently of enrollment and training. A rerun verifies existing files and skips downloads for a complete, valid dataset. PAN18 and PAN20 accept an optional path to the original ZIP as the first argument. Setup discards its temporary downloads and preserves any ZIP supplied by the user.
+
+| Dataset | Setup command | Result |
+|---|---|---|
+| [PAN18](#prepare-pan18) | `python scripts/setup_pan18.py` | `data/pan18/<author>/<work>.txt` and `manifest.csv` |
+| [PAN20](#prepare-pan20) | `python scripts/setup_pan20.py` | `data/pan20/data.jsonl` and `truth.jsonl` |
+| [Gutenberg](#prepare-the-project-gutenberg-corpus) | `python scripts/setup_gutenberg.py` | `data/gutenberg/<author>/<id>.txt` and `manifest.csv` |
+
+### Prepare PAN18
+
+Linux quick start runs the [PAN18 installer](scripts/setup_pan18.py) automatically. For a separate installation use one of these commands. On Linux, `bash scripts/setup_pan18.sh` accepts the same optional argument.
 
 ```bash
-# Download the 4.4 GB large training ZIP and extract it. Allow 17 GB free.
-bash scripts/setup_pan20.sh
+python scripts/setup_pan18.py
+# Or supply the official outer ZIP already on disk.
+python scripts/setup_pan18.py /path/to/pan18.zip
+```
 
-# Alternatively, supply the original local ZIP. Allow 13 GB free for extraction.
+Setup verifies the [official archive](https://zenodo.org/records/3737849) by SHA-256. It writes 2,373 distinct texts under 200 author folders across five languages and both splits. The [import](#import-pan18-authors), manual tests and benchmark all read this local dataset.
+
+The manifest records one row per appearance in an official problem. Its `language`, `split`, `problem`, `candidate` and `original_filename` fields preserve the original assignment. The `author` and `path` fields identify the local file. The `role` field distinguishes `reference` from `test` within each split. The `words`, `bytes` and `sha256` fields describe the text. Several rows can point to the same file. This preserves all 209 English test cases across four problems while storing just 78 distinct test texts.
+
+### Prepare PAN20
+
+Only the PAN20 scalability benchmark needs the [large training set](https://zenodo.org/records/3724096). For a fresh install, allow 17 GB free when downloading the 4.4 GB archive or 13 GB free when extracting a local copy. On Linux, use one of the following commands.
+
+```bash
+bash scripts/setup_pan20.sh
+# Or supply the original large training ZIP.
 bash scripts/setup_pan20.sh /path/to/pan20-authorship-verification-training-large.zip
 ```
 
-The [optional installer](scripts/setup_pan20.py) reads the [official large training set](https://zenodo.org/records/3724096), verifies both JSONL files by SHA-256 and keeps only `data/pan_paragraph/data.jsonl` and `truth.jsonl` from the download. It preserves a user-supplied ZIP and refuses to replace conflicting files. Once it prints `PAN20 is ready`, send **1D** for a 50-author check. The running API sees the files immediately. No preprocessing or restart is required.
+The [PAN20 installer](scripts/setup_pan20.py) checks both JSONL files by SHA-256 and refuses to replace conflicting files. Once it prints `PAN20 is ready`, send **1D** in Postman for a 50-author check. The running API sees the files immediately. The paragraph preprocessing described in the upstream instructions applies only to the original LUAR trainer.
 
 ## Prepare the Project Gutenberg corpus
 
 The [selection](datasets/gutenberg.csv) lists 140 English works of fiction by 20 authors, seven works each, chosen from the [Project Gutenberg catalog](https://www.gutenberg.org/ebooks/offline_catalogs.html). This optional step prepares complete works for the [Gutenberg import](#import-gutenberg-authors) and [Gutenberg benchmark](#reproduce-the-gutenberg-benchmark). It leaves the API collection untouched and makes no training or test assignments.
 
-Run one command from the repository root. The [preparation script](scripts/setup_gutenberg.py) uses the Python 3.9 standard library and runs on CPU. Allow about 250 MB of free space. On Windows, use PowerShell or run the same file in PyCharm.
+Run one command from the repository root. The [preparation script](scripts/setup_gutenberg.py) uses the Python 3.9 standard library and runs on CPU. Allow about 120 MB of free space. On Windows, use PowerShell or run the same file in PyCharm.
 
 ```powershell
 .\venv\luar-gpu\Scripts\python.exe scripts\setup_gutenberg.py
@@ -63,17 +85,24 @@ On Linux or in Git Bash, run the wrapper.
 bash scripts/setup_gutenberg.sh
 ```
 
-The script downloads only missing texts from [Project Gutenberg mirrors](https://www.gutenberg.org/MIRRORS.ALL). It tries Old Dominion University first and can retry from the Project Gutenberg mirror. Rerun after an interruption to reuse verified files. Append `--offline` to validate the local corpus and rebuild missing clean files using only cached originals.
+Gutenberg setup fetches each missing book directly from [Project Gutenberg mirrors](https://www.gutenberg.org/MIRRORS.ALL). It accepts no ZIP or source directory. Only the cleaned text is saved. Rerun after an interruption to reuse the files that match `clean_sha256` in the selection and download the remaining works. The complete collection occupies about 104 MB.
 
 | Output under `data/gutenberg/` | Contents |
 |---|---|
-| `raw/<id>.txt` | Unmodified source with the Gutenberg header and licence. |
-| `clean/<author>/<id>.txt` | One UTF-8 narrative per work, with LF line endings. |
+| `<author>/<id>.txt` | One UTF-8 narrative per work, with LF line endings. |
 | `manifest.csv` | Inventory published after validation. Includes the source URL, author, title, relative path, whitespace-separated word count, byte size and SHA-256 of each clean file. |
 
-The script checks the ebook ID, English language, title and author against the selection. It removes the Gutenberg envelope, normalizes line endings, trims trailing whitespace and discards outer blank lines. It verifies the SHA-256 of this body before applying the reviewed `first_line` and `last_line` values (one-based, inclusive). These ranges exclude introductory material, advertisements and end notes outside the narrative. It removes marked illustration captions and two embedded editorial notes, repairs misencoded em dashes in *Lady Audley's Secret* and collapses excess blank lines. It keeps original spelling, punctuation, dialogue, narrative framing and authorial notes within the selected passages.
+The script checks the ebook ID, English language, title and author against the selection. It removes the Gutenberg envelope, normalizes line endings, trims trailing whitespace and discards outer blank lines. It checks this body against `body_sha256` before applying the reviewed `first_line` and `last_line` values (one-based, inclusive). These ranges exclude introductory material, advertisements and end notes outside the narrative. It removes marked illustration captions and two embedded editorial notes, repairs misencoded em dashes in *Lady Audley's Secret* and collapses excess blank lines. It keeps original spelling, punctuation, dialogue, narrative framing and authorial notes within the selected passages.
 
 Validation rejects duplicate works after whitespace normalization, residual Gutenberg markers, invalid characters and texts with fewer than 10,000 words. If a local file differs, inspect it and move it aside before retrying. If a mirror supplies a revised edition, review the new text and its boundaries before updating the selection. Use the manifest for the selected corpus. Git ignores the downloaded and generated files.
+
+### Upgrade an existing data folder
+
+- **PAN18.** Run `python scripts/setup_pan18.py data/pan18.zip` if you kept the old ZIP. The new manifest preserves problem assignments that the earlier manual export omitted.
+- **PAN20.** Run `python scripts/setup_pan20.py` without arguments. The installer can reuse verified `data.jsonl` and `truth.jsonl` from `data/pan_paragraph/` via hard links. The three `*_raw.jsonl` files belong to upstream LUAR training.
+- **Gutenberg.** If the old layout contains `clean/` and `raw/`, move the old dataset aside before setup. To reuse verified books, copy just the author folders from the old `clean/` into `data/gutenberg/` and run `python scripts/setup_gutenberg.py`. Let setup generate the new manifest.
+
+Keep any backups until you have checked the new datasets. Restart the API after updating the code and reimport the Postman collection to use the JSON import requests.
 
 ## Run on Windows with PyCharm
 
@@ -83,11 +112,12 @@ Run PowerShell from the repository root. In PyCharm, select `venv\luar-gpu\Scrip
 $py = '.\venv\luar-gpu\Scripts\python.exe'
 & $py -m pip install -r requirements-attribution.txt
 & $py -m pip check
-& $py -m attribution.download --pan18
+& $py -m attribution.download
+& $py scripts/setup_pan18.py
 & $py -m attribution.encoder
 ```
 
-The downloader verifies SHA-256 checksums and reuses local files. Include `--pan18` to get `data/pan18.zip` for the benchmark, upload and manual tests. The encoder check should print the GPU name, `cuda:0`, a vector shape of `(512,)` and a positive norm. This workflow requires neither PAN20 preprocessing nor training through `src/main.py`.
+The downloader verifies SHA-256 checksums and reuses local files. The first command after `pip check` installs the model files. The next prepares PAN18 for imports, benchmarks and manual tests. The encoder check should print the GPU name, `cuda:0`, a vector shape of `(512,)` and a positive norm. This workflow requires neither PAN20 preprocessing nor training through `src/main.py`.
 
 ### Start the local API
 
@@ -161,8 +191,8 @@ All three datasets accept `uniform`, `unequal` and `both`. Use `both` for a sing
 
 | Dataset | Required protocol | Sizes | Local input |
 |---|---|---|---|
-| `pan18` | `uniform` runs 1, 3 and 5 works per author. `unequal` runs the four scenarios in the [PAN18 comparison](#unequal-reference-counts-on-an-rtx-5070). `both` runs six distinct scenarios, counting the shared three-work control once. | Omit this field. PAN18 defines four candidate pools. | `data/pan18.zip` |
-| `pan20` | `uniform` uses three references each. `unequal` uses the rotating counts 1–5 (`mixed_1_5`). `both` compares these on the same queries. | Supply a nonempty array of distinct positive multiples of five. | `data/pan_paragraph/data.jsonl` and `truth.jsonl` |
+| `pan18` | `uniform` runs 1, 3 and 5 works per author. `unequal` runs the four scenarios in the [PAN18 comparison](#unequal-reference-counts-on-an-rtx-5070). `both` runs six distinct scenarios, counting the shared three-work control once. | Omit this field. PAN18 defines four candidate pools. | [Prepared corpus](#prepare-pan18) under `data/pan18/` |
+| `pan20` | `uniform` uses three references each. `unequal` uses the rotating counts 1–5 (`mixed_1_5`). `both` compares these on the same queries. | Supply a nonempty array of distinct positive multiples of five. | `data/pan20/data.jsonl` and `truth.jsonl` |
 | `gutenberg` | Same scenarios as PAN18, with one pool of 20 authors. | Omit this field. | [Prepared corpus](#prepare-the-project-gutenberg-corpus) under `data/gutenberg/` |
 
 **Sampling.** Omit `seeds` to draw one fresh sample without a fixed seed. The job then shows `"seeds": null` and the CSV sample rows have an empty `seed` cell. To reproduce an experiment, provide 1–10 distinct integers in `seeds`, including zero if desired. An empty list or explicit `null` is invalid. The API rejects `seed`, `seed_count` and `repeats`. Each sample is shared by the three methods.
@@ -205,16 +235,21 @@ Job status includes `completed_scenarios` and `total_scenarios`. A completed job
 
 The API names each CSV when it finishes writing the report, using the server's local date, time and UTC offset. For example, `output/benchmarks/2026-12-17_20-43-13+0200-pan18-unequal.csv` was generated at 20:43:13 on 17 December 2026 in UTC+02:00. If the same protocol produces a second file in that second, the filename also includes microseconds. After a restart, open saved CSVs on disk because job IDs expire. See the [CSV column guide](reports/README.md) for definitions and a worked example.
 
-### Import the PAN18 archive into the active collection
+### Import PAN18 authors
 
-For `POST /pan18/import`, choose **Body → form-data** and select `data/pan18.zip` in the required `archive` file field. Omitting the file returns HTTP 422. With just the file, the API adds all English reference works from both splits.
+[Prepare PAN18](#prepare-pan18) once on the API machine. In **Import authors and train**, send **1. Import PAN18 references**. The endpoint `POST /pan18/import` reads the prepared files. Use **Body → raw → JSON** and poll **2. Check import status** until completion.
 
-| Key | Type | Default | Options |
-|---|---|---|---|
-| `archive` | File | Required | Upload the original outer ZIP from [Zenodo 3737849](https://zenodo.org/records/3737849), up to 16 MiB. The server checks its SHA-256 and reads it in memory. |
-| `language` | Text | `en` | `en`, `fr`, `it`, `pl`, `sp` or `all` |
-| `split` | Text | `all` | `test`, `train` or `all`. These select the inner archives. Each contains known and unknown texts. |
-| `include_unknown` | Text | `false` | Set to `true` only for a full import using the published ground truth. |
+```json
+{"language": "en", "split": "all", "include_unknown": false}
+```
+
+All fields are optional. An empty request uses the defaults shown above. The previous multipart archive upload has been replaced by a local setup step.
+
+| Field | Type | Options |
+|---|---|---|
+| `language` | String | `en`, `fr`, `it`, `pl`, `sp` or `all` |
+| `split` | String | `test`, `train` or `all`. Each official split contains both reference and test works. |
+| `include_unknown` | Boolean | Set to `true` only for a full import using the published ground truth. |
 
 **Keep `include_unknown=false` for manual evaluation.** Enrolling unknown texts makes them part of the profiles and future training data. Repeating the import with `false` does not remove previously enrolled texts. The independent benchmark still uses the official split.
 
@@ -225,7 +260,7 @@ For `POST /pan18/import`, choose **Body → form-data** and select `data/pan18.z
 | Both English splits | 40 | 279 | 181 |
 | All languages and splits | 200 | 1,399 | 974 |
 
-The importer identifies repeated authors across problems by their complete sets of reference fingerprints within each language and split. New labels include the split and language, for example `pan18:test:en:candidate00008`. An unambiguous match to an existing profile keeps its local name. The completed job's `aliases` map resolves each original problem label to the name used by the API. For example, `test/en/problem00004/candidate00001` and `test/en/problem00001/candidate00008` identify the same author.
+The installer identifies repeated authors across problems by their complete sets of reference fingerprints within each language and split. New labels include the split and language, for example `pan18:test:en:candidate00008`. An unambiguous match to an existing profile keeps its local name. The completed job's `aliases` map resolves each original problem label to the name used by the API. For example, `test/en/problem00004/candidate00001` and `test/en/problem00001/candidate00008` identify the same author.
 
 The import extends the persistent collection in one update. It skips existing works, rejects ambiguous assignments and leaves the collection unchanged on failure. During encoding, follow `processed` and `pending_at_start` in the job status. On completion, inspect `added`, `skipped`, `total_authors` and `total_works`, then confirm with `GET /authors`. Cosine prediction is ready immediately. Run `POST /train` after adding works to enable both classifiers. A repeated import that adds nothing preserves both models.
 
@@ -239,45 +274,36 @@ The import extends the persistent collection in one update. It skips existing wo
 
 1. Poll **2. Check import status** until `completed`. On an empty collection the default import enrolls 100 books by 20 authors. It uses the same five references per author as the seed-42 benchmark. The `available_tests` object maps the remaining 40 Gutenberg IDs to their authors. It excludes any works already enrolled.
 2. Use **3** to inspect the collection. Previously enrolled authors, including PAN18 authors, still compete in live predictions. Cosine is available immediately. Send **4** to train both classifiers, then poll **5**.
-3. Choose an ID and author from `available_tests`. Open `data/gutenberg/clean/<author>/<id>.txt` on the server. Use the [prediction instructions](#enroll-authors-and-compare-predictions) to compare methods on that work. The CLI and API benchmarks always evaluate Gutenberg separately.
+3. Choose an ID and author from `available_tests`. Open `data/gutenberg/<author>/<id>.txt` on the server. Use the [prediction instructions](#enroll-authors-and-compare-predictions) to compare methods on that work. The CLI and API benchmarks always evaluate Gutenberg separately.
 
 The JSON fields are optional and default to the values shown above. Repeat the same import to skip enrolled works and preserve trained classifiers. A different integer `seed` can add works previously held out. Set `include_test` to `true` only to enroll all seven books per author. Imports are additive. Switching back to `false` keeps previously imported works. A label conflict fails the job without publishing a partial collection. New works require retraining for logistic predictions.
 
 For a seed-42 example, verify that `available_tests` lists `946` for Jane Austen. To use *Lady Susan* in Postman, copy the JSON with PowerShell, paste it into **Body → raw → JSON** in **Manual enrollment and prediction → 2. Predict the author**, then change only `method` to compare rankings.
 
 ```powershell
-$file = '.\data\gutenberg\clean\Jane Austen\946.txt'
+$file = '.\data\gutenberg\Jane Austen\946.txt'
 @{ text = Get-Content -LiteralPath $file -Raw -Encoding UTF8; method = 'cosine' } | ConvertTo-Json | Set-Clipboard
 ```
 
-### Prepare PAN18 files for manual tests
+### Use PAN18 files for manual tests
 
-Run the exporter from the repository root. It uses `data/pan18.zip` by default. To use another location, pass the path to the official ZIP as the first argument.
-
-```powershell
-.\venv\luar-gpu\Scripts\python.exe -m attribution.manual_testing
-```
-
-In Git Bash, run [`bash scripts/prepare_pan18.sh`](scripts/prepare_pan18.sh). Both commands use the same exporter. It works offline without starting the API and leaves the active collection untouched.
-
-The exporter creates `data/manual-testing/pan18/` with all 200 authors across five languages and both splits. It groups duplicate candidates using the same rules as the importer. Running it again restores missing files, skips identical files and stops before overwriting a modified file. Git ignores the generated data.
+Setup writes each author's works directly to one folder. For example, the English test split contains this author.
 
 ```text
-data/manual-testing/pan18/
-  pan18-test-en-candidate00008/
-    train/known00001.txt
-    test/problem00001-unknown00064.txt
+data/pan18/pan18-test-en-candidate00008/
+  known00001.txt
+  problem00001-unknown00064.txt
 ```
 
-The author folder encodes the archive split, language and candidate. Replace hyphens with colons for the default imported label, for example `pan18:test:en:candidate00008`. Check the import job's `aliases` if you already enrolled authors manually. The two subfolders describe the role of each work in either archive split.
+The folder identifies the split, language and author. Replace hyphens with colons for the default imported label, for example `pan18:test:en:candidate00008`. Check the import job's `aliases` if you already enrolled authors manually.
 
-- Use `train/` for `POST /authors` when enrolling manually. It contains the known works.
-- Use `test/` for `POST /predict`. Each file is assigned to its true author using the official ground truth. The filename includes the first problem where that text appeared.
+- Upload `known*.txt` with `POST /authors` for manual enrollment.
+- Reserve `problem*-unknown*.txt` for predictions. The filename records the first problem where the text appeared. Use the manifest's `role` column to distinguish references from test works in either split.
 
 To paste a test file into **Manual enrollment and prediction → 2. Predict the author** as **Body → raw → JSON**, copy a complete request with PowerShell. Change only `method` to compare predictions on the same text.
 
 ```powershell
-$file = '.\data\manual-testing\pan18\pan18-test-en-candidate00008\test\problem00001-unknown00064.txt'
+$file = '.\data\pan18\pan18-test-en-candidate00008\problem00001-unknown00064.txt'
 @{ text = Get-Content -LiteralPath $file -Raw -Encoding UTF8; method = 'cosine' } | ConvertTo-Json | Set-Clipboard
 ```
 
@@ -297,15 +323,16 @@ The [training job](attribution/jobs.py) passes only embeddings and labels to a s
 
 ## Reproduce the PAN18 benchmark
 
-The [PAN18 loader](attribution/pan18.py) reads the [official Zenodo archive](https://zenodo.org/records/3737849) from `data/pan18.zip`. It uses the four English test problems from [PAN18 Cross-Domain Authorship Attribution](https://pan.webis.de/clef18/pan18-web/authorship-attribution.html), with 20, 15, 10 and 5 candidates respectively. Each scenario uses a separate temporary collection. The benchmark leaves the API collection untouched.
+The [PAN18 loader](attribution/pan18.py) reads the [prepared dataset](#prepare-pan18) from `data/pan18/`. Use `--data` to select another prepared directory. It uses the four English test problems from [PAN18 Cross-Domain Authorship Attribution](https://pan.webis.de/clef18/pan18-web/authorship-attribution.html), with 20, 15, 10 and 5 candidates respectively. Each scenario uses a separate temporary collection. The benchmark leaves the API collection untouched.
 
 ```powershell
 $py = '.\venv\luar-gpu\Scripts\python.exe'
-& $py -m attribution.download --pan18
+& $py -m attribution.download
+& $py scripts/setup_pan18.py
 & $py -m attribution.benchmark --protocol unequal --seed 42
 ```
 
-The CLI requires `--protocol`. Omit `--seed` for one random draw saved in a timestamped JSON file. The command above produces `output/pan18-unequal-42.json` with the archive checksum, ordered reference filenames, the count used for each author, newcomers, duplicate files, timings and per-test rankings. Use the first indicated number of files from each author's list. To reproduce the five-seed comparison, run the remaining seeds and aggregate the reports.
+The CLI requires `--protocol`. Omit `--seed` for one random draw saved in a timestamped JSON file. The command above produces `output/pan18-unequal-42.json` with the manifest checksum (`dataset_sha256`), ordered reference filenames, the count used for each author, newcomers, duplicate files, timings and per-test rankings. Use the first indicated number of files from each author's list. To reproduce the five-seed comparison, run the remaining seeds and aggregate the reports.
 
 ```powershell
 foreach ($seed in 43..46) {
@@ -390,7 +417,7 @@ Initial extraction took 352.72 seconds after warm-up. With all 140 vectors cache
 
 ## Reproduce the PAN20 scalability benchmark
 
-The [scalability benchmark](attribution/scalability.py) turns local PAN20 authorship verification pairs into a closed-set attribution experiment. It uses the original `data/pan_paragraph/data.jsonl` and `truth.jsonl` files from the large training set. Skip the paragraph preprocessing step for this experiment. Run from the repository root with the same LUAR checkpoint as the API.
+The [scalability benchmark](attribution/scalability.py) turns local PAN20 authorship verification pairs into a closed-set attribution experiment. It uses the original `data/pan20/data.jsonl` and `truth.jsonl` files from the large training set. Skip the paragraph preprocessing step for this experiment. Run from the repository root with the same LUAR checkpoint as the API.
 
 ```powershell
 .\venv\luar-gpu\Scripts\python.exe -m attribution.scalability --protocol both --sizes 50 100 500 1000 --seed 42
@@ -533,6 +560,8 @@ The amazon data must be requested from [here](https://nijianmo.github.io/amazon/
 ```
 
 ### Fanfiction
+
+The following instructions concern upstream LUAR training. The attribution API and scalability benchmark use [the two original PAN20 files](#prepare-pan20) directly.
 
 Download the [PAN20 Authorship Verification dataset](https://zenodo.org/records/3724096). Use the large archive to reproduce the paper and the small archive for an initial run. Extract the archive and place the text and truth JSONL files at `data/pan_paragraph/data.jsonl` and `data/pan_paragraph/truth.jsonl`, respectively.
 

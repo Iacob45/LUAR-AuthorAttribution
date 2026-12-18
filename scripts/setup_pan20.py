@@ -11,7 +11,7 @@ from zipfile import BadZipFile, ZipFile
 STEM = "pan20-authorship-verification-training-large"
 URL = f"https://zenodo.org/records/3724096/files/{STEM}.zip?download=1"
 ARCHIVE_SIZE = 4_389_876_627
-TARGET = Path(__file__).resolve().parents[1] / "data" / "pan_paragraph"
+TARGET = Path(__file__).resolve().parents[1] / "data" / "pan20"
 # Member name, uncompressed bytes and SHA-256 from the benchmark corpus.
 FILES = {
     "data.jsonl": (f"{STEM}/{STEM}.jsonl", 12_025_198_484,
@@ -54,6 +54,16 @@ def install(folder, archive=None):
         else:
             missing.append(name)
     if not missing:
+        return
+
+    # Migrate verified originals without allocating a second 12 GB copy.
+    legacy = folder.parent / "pan_paragraph"
+    if archive is None and all((legacy / name).is_file() for name in missing):
+        for name in missing:
+            with (legacy / name).open("rb") as source:
+                verify(source, name)
+        for name in missing:
+            os.link(legacy / name, folder / name)
         return
 
     required = sum(FILES[name][1] for name in missing)

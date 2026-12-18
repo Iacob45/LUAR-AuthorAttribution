@@ -181,7 +181,7 @@ def write_csv(rows, path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", type=Path, default=Path("data/pan_paragraph"))
+    parser.add_argument("--data", type=Path, default=Path("data/pan20"))
     parser.add_argument("--output", type=Path, default=Path("output/pan20"))
     parser.add_argument("--sizes", nargs="+", type=int, required=True)
     parser.add_argument("--protocol", choices=PAN20_PROTOCOLS, required=True)

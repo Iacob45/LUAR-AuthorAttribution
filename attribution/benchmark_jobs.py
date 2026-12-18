@@ -1,12 +1,11 @@
 """Isolated API benchmarks share the live encoder and publish timestamped CSV reports."""
 from datetime import datetime, timezone
-from io import BytesIO
+from hashlib import sha256
 from os import link
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .benchmark import TimedCache, run_scenarios, summarize
-from .download import PAN18_HASH
 from .jobs import remaining
 from .pan18 import load_problems
 from .pan20 import build_index, select_authors
@@ -53,9 +52,8 @@ def publish_report(temporary, report_dir, dataset, protocol):
     return generated_at, path
 
 
-def benchmark_pan18(jobs, archive, protocol, seeds, report_dir, job_id, deadline):
+def benchmark_pan18(jobs, folder, protocol, seeds, report_dir, job_id, deadline):
     encoder = SharedEncoder(jobs.library, deadline)
-    encoder.encode("Warm up CUDA before measuring the cost of adding an author.")
     reports = []
     completed = 0
 
@@ -67,11 +65,15 @@ def benchmark_pan18(jobs, archive, protocol, seeds, report_dir, job_id, deadline
 
     for seed in seeds:
         remaining(deadline)
-        jobs.progress(job_id, stage="evaluating", current_seed=seed)
-        problems = load_problems(BytesIO(archive), seed)
+        jobs.progress(job_id, stage="validating", current_seed=seed)
+        digest = sha256((folder / "manifest.csv").read_bytes()).hexdigest()
+        problems = load_problems(folder, seed)
+        if not reports:
+            encoder.encode("Warm up CUDA before measuring the cost of adding an author.")
+        jobs.progress(job_id, stage="evaluating")
         results = run_scenarios(problems, protocol, TimedCache(encoder), progress, deadline)
         reports.append(dict(seed=seed, protocol=protocol, encoder=encoder.version,
-                            archive_sha256=PAN18_HASH, summary=summarize(results)))
+                            dataset_sha256=digest, summary=summarize(results)))
 
     return save_report(write_summary, reports, report_dir, "pan18", protocol, job_id, deadline)
 

@@ -13,7 +13,7 @@ class Pan20SetupTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.folder = Path(temp.name) / "pan_paragraph"
+        self.folder = Path(temp.name) / "pan20"
         self.archive = Path(temp.name) / "large set.zip"
         self.files = {"data.jsonl": b"data", "truth.jsonl": b"truth"}
         specs = {}
@@ -41,6 +41,19 @@ class Pan20SetupTests(unittest.TestCase):
                 patch.object(setup, "urlopen", return_value=io.BytesIO(content)):
             setup.install(self.folder)
         self.assertEqual({p.name: p.read_bytes() for p in self.folder.iterdir()}, self.files)
+
+    def test_existing_originals_are_verified_and_reused_without_preprocessing(self):
+        legacy = self.folder.parent / "pan_paragraph"
+        legacy.mkdir()
+        for name, body in self.files.items():
+            (legacy / name).write_bytes(body)
+        (legacy / "train_raw.jsonl").write_bytes(b"upstream")
+        with patch.object(setup, "urlopen") as fetch:
+            setup.install(self.folder)
+            fetch.assert_not_called()
+        self.assertEqual({p.name for p in self.folder.iterdir()}, set(self.files))
+        for name in self.files:
+            self.assertTrue((legacy / name).samefile(self.folder / name))
 
     def test_bad_checksum_publishes_neither_file(self):
         member, size, _ = setup.FILES["truth.jsonl"]

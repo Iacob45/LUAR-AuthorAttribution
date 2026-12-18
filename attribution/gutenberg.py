@@ -40,14 +40,15 @@ class Book:
 def load_books(folder=DATA, selection=SELECTION):
     """Match the prepared corpus to the selected IDs before any GPU work."""
     with selection.open(encoding="utf-8-sig", newline="") as stream:
-        selected = {r["gutenberg_id"]: (r["author"], r["title"]) for r in csv.DictReader(stream)}
+        selected = {r["gutenberg_id"]: (r["author"], r["title"], r["clean_sha256"])
+                    for r in csv.DictReader(stream)}
     books = {}
     seen = set()
     with (folder / "manifest.csv").open(encoding="utf-8-sig", newline="") as stream:
         for row in csv.DictReader(stream):
             key, author, title = row["gutenberg_id"], row["author"], row["title"]
-            if (key in books or selected.get(key) != (author, title) or row["language"] != "en"
-                    or row["path"] != f"clean/{author}/{key}.txt"):
+            if (key in books or selected.get(key) != (author, title, row["sha256"])
+                    or row["language"] != "en" or row["path"] != f"{author}/{key}.txt"):
                 raise ValueError(f"Invalid Gutenberg manifest entry for #{key}")
             data = (folder / row["path"]).read_bytes()
             digest = hashlib.sha256(data).hexdigest()

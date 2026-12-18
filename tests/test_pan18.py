@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import call, patch
 from zipfile import ZipFile
 
-from attribution.manual_testing import export_pan18
+from scripts import setup_pan18 as setup
 from attribution.pan18 import ROOTS, load_catalog, load_problems
 
 
@@ -19,8 +19,7 @@ def bundle(overlap=False, missing_test=False):
     collection = [{"problem-name": f"problem{i}", "language": "en"} for i in range(4)]
     inner = BytesIO()
     with ZipFile(inner, "w") as archive:
-        archive.writestr(root + "/collection-info.json", json.dumps(
-            collection + [{"problem-name": "other", "language": "fr"}]))
+        archive.writestr(root + "/collection-info.json", json.dumps(collection))
         for problem in collection:
             folder = root + "/" + problem["problem-name"] + "/"
             archive.writestr(folder + "problem-info.json", json.dumps(info))
@@ -38,7 +37,6 @@ def bundle(overlap=False, missing_test=False):
             archive.writestr(folder + "ground-truth.json", json.dumps({"ground_truth": truth}))
     outer = BytesIO()
     with ZipFile(outer, "w") as archive:
-        archive.writestr("training.zip", b"ignored")
         archive.writestr(root + ".zip", inner.getvalue())
     return outer
 
@@ -78,9 +76,35 @@ def catalog_bundle(conflict=None):
     return outer
 
 
-class CatalogTests(unittest.TestCase):
+class PreparedTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.archive = self.root / "fixture.zip"
+        self.output = self.root / "pan18"
+
+    def prepare(self, source, *, download=False):
+        data = source.getvalue()
+        with ZipFile(source) as bundle_file:
+            manifest, _ = setup.convert(bundle_file)
+        for key, value in [("attribution.pan18.MANIFEST_SHA256", sha256(manifest).hexdigest()),
+                           ("scripts.setup_pan18.ARCHIVE_SHA256", sha256(data).hexdigest())]:
+            patcher = patch(key, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        if download:
+            with patch("attribution.download.urlopen", return_value=BytesIO(data)):
+                setup.install(self.output)
+        else:
+            self.archive.write_bytes(data)
+            setup.install(self.output, self.archive)
+        return self.output
+
+
+class CatalogTests(PreparedTests):
     def test_all_known_works_and_labels_are_deduplicated_across_problems(self):
-        catalog = load_catalog(catalog_bundle())
+        catalog = load_catalog(self.prepare(catalog_bundle()))
         self.assertEqual(len(catalog.references), 4)
         self.assertEqual(len(catalog.aliases), 6)
         ada = catalog.aliases["test/en/problem0/candidate1"]
@@ -92,74 +116,91 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(catalog.unknowns[ada], ["test Ada query"])
 
     def test_language_and_split_selection(self):
-        catalog = load_catalog(catalog_bundle(), language="fr", split="train")
+        dataset = self.prepare(catalog_bundle())
+        catalog = load_catalog(dataset, language="fr", split="train")
         self.assertEqual(catalog.unknowns, {"pan18:train:fr:candidate1": ["train Lou query"]})
-        self.assertEqual(len(load_catalog(catalog_bundle(), language="all").references), 6)
-        self.assertEqual(len(load_catalog(catalog_bundle(), split="test").references), 2)
+        self.assertEqual(len(load_catalog(dataset, language="all").references), 6)
+        self.assertEqual(len(load_catalog(dataset, split="test").references), 2)
         for options in ({"language": "de"}, {"split": "invalid"}, {"language": "pl"}):
             with self.subTest(options=options), self.assertRaises(ValueError):
-                load_catalog(catalog_bundle(), **options)
+                load_catalog(dataset, **options)
 
     def test_rejects_conflicting_content_across_problems(self):
         for conflict in ("partial", "role", "owner"):
             with self.subTest(conflict=conflict), self.assertRaisesRegex(ValueError, "conflicting"):
-                load_catalog(catalog_bundle(conflict))
+                self.prepare(catalog_bundle(conflict))
 
 
-class ManualTestingTests(unittest.TestCase):
-    def test_export_roles_and_safe_reruns(self):
-        data = catalog_bundle().getvalue()
-        with tempfile.TemporaryDirectory() as folder, \
-                patch("attribution.manual_testing.PAN18_HASH", sha256(data).hexdigest()):
-            archive = Path(folder) / "fixture.zip"
-            archive.write_bytes(data)
-            output = Path(folder) / "data/manual-testing/pan18"
-            expected = (6, {"train": 36, "test": 6})
-            self.assertEqual(export_pan18(archive, output), expected)
-            self.assertEqual(export_pan18(archive, output), expected)
-            self.assertEqual(len(list(output.glob("*/train/*.txt"))), 36)
-            self.assertEqual(len(list(output.glob("*/test/*.txt"))), 6)
-            author = output / "pan18-test-en-candidate1"
-            self.assertEqual((author / "train/known0.txt").read_text(), "test Ada 0")
-            query = author / "test/problem0-query.txt"
-            self.assertEqual(query.read_text(), "test Ada query")
-            query.write_text("manual edit")
-            with self.assertRaises(FileExistsError):
-                export_pan18(archive, output)
-            self.assertEqual(query.read_text(), "manual edit")
+class SetupTests(PreparedTests):
+    def test_flat_files_local_zip_and_safe_reruns(self):
+        source = catalog_bundle()
+        folder = self.prepare(source)
+        self.assertEqual(self.archive.read_bytes(), source.getvalue())
+        self.assertEqual(len(list(folder.glob("*/*.txt"))), 42)
+        author = folder / "pan18-test-en-candidate1"
+        self.assertEqual((author / "known0.txt").read_text(), "test Ada 0")
+        query = author / "problem0-query.txt"
+        self.assertEqual(query.read_text(), "test Ada query")
+        with patch("attribution.download.urlopen") as fetch:
+            setup.install(folder)
+            fetch.assert_not_called()
+        query.unlink()
+        setup.install(folder, self.archive)
+        self.assertEqual(query.read_text(), "test Ada query")
+        query.write_text("manual edit")
+        with self.assertRaisesRegex(ValueError, "Local file differs"):
+            setup.install(folder, self.archive)
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            load_catalog(folder)
+        self.assertEqual(query.read_text(), "manual edit")
+
+    def test_download_is_temporary_and_tampered_manifest_is_rejected(self):
+        folder = self.prepare(catalog_bundle(), download=True)
+        self.assertEqual(list(self.root.iterdir()), [folder])
+        manifest = folder / "manifest.csv"
+        manifest.write_bytes(manifest.read_bytes().replace(b"query.txt", b"unsafe.txt"))
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            setup.install(folder)
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            load_catalog(folder)
 
     def test_invalid_archive_creates_no_files(self):
-        with tempfile.TemporaryDirectory() as folder:
-            archive = Path(folder) / "invalid.zip"
-            archive.write_bytes(b"invalid")
-            output = Path(folder) / "data"
-            with self.assertRaisesRegex(ValueError, "official PAN18"):
-                export_pan18(archive, output)
-            self.assertFalse(output.exists())
+        self.archive.write_bytes(b"invalid")
+        with self.assertRaisesRegex(ValueError, "official PAN18"):
+            setup.install(self.output, self.archive)
+        self.assertFalse(self.output.exists())
 
 
-class Pan18Test(unittest.TestCase):
+class Pan18Test(PreparedTests):
+    def setUp(self):
+        super().setUp()
+        subset = patch.dict(ROOTS, {"test": ROOTS["test"]}, clear=True)
+        subset.start()
+        self.addCleanup(subset.stop)
+
     def test_unseeded_draw_uses_fresh_randomness_and_records_one_rotation_per_problem(self):
+        self.prepare(bundle())
         with patch("attribution.pan18.Random") as random:
             rng = random.return_value
             rng.sample.side_effect = lambda items, count: items[:count]
             rng.randrange.side_effect = [3, 0, 4, 1]
-            problems = load_problems(bundle())
+            problems = load_problems(self.output)
         self.assertEqual(random.call_args_list, [call()] * 4)
         self.assertEqual(rng.randrange.call_args_list, [call(5)] * 4)
         self.assertTrue(all(p.manifest["seed"] is None for p in problems))
         self.assertEqual([p.manifest["rotation_offset"] for p in problems], [3, 0, 4, 1])
 
     def test_seeded_references_and_fixed_official_tests(self):
-        problems = load_problems(bundle(), seed=42)
+        self.prepare(bundle())
+        problems = load_problems(self.output, seed=42)
         self.assertEqual(len(problems), 4)
         for seed in (0, 42):
-            first = load_problems(bundle(), seed=seed)
-            self.assertEqual(first, load_problems(bundle(), seed=seed))
+            first = load_problems(self.output, seed=seed)
+            self.assertEqual(first, load_problems(self.output, seed=seed))
             for problem in first:
                 self.assertEqual(problem.manifest["seed"], seed)
                 self.assertNotIn("rotation_offset", problem.manifest)
-        other_seed = load_problems(bundle(), seed=7)
+        other_seed = load_problems(self.output, seed=7)
         self.assertNotEqual(problems[0].references, other_seed[0].references)
         for problem, other in zip(problems, other_seed):
             self.assertEqual(len(problem.newcomers), 1)
@@ -178,8 +219,8 @@ class Pan18Test(unittest.TestCase):
 
     def test_rejects_normalized_reference_test_overlap(self):
         with self.assertRaisesRegex(ValueError, "overlapping"):
-            load_problems(bundle(overlap=True))
+            self.prepare(bundle(overlap=True))
 
     def test_rejects_missing_official_test(self):
         with self.assertRaisesRegex(ValueError, "inconsistent"):
-            load_problems(bundle(missing_test=True))
+            self.prepare(bundle(missing_test=True))

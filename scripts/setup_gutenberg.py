@@ -36,14 +36,15 @@ def load_selection(path):
     counts = Counter(book["author"] for book in books)
     if len(counts) != 20 or set(counts.values()) != {7}:
         raise ValueError("Expected 20 authors with seven works each")
-    for field in ("gutenberg_id", "title", "body_sha256"):
+    for field in ("gutenberg_id", "title", "body_sha256", "clean_sha256"):
         values = {book[field].strip().casefold() for book in books}
         if "" in values or len(values) != len(books):
             raise ValueError(f"Missing or duplicate {field}")
     for book in books:
         if not (re.fullmatch(r"[1-9][0-9]*", book["gutenberg_id"])
                 and re.fullmatch(r"[A-Za-z][A-Za-z .'-]*[A-Za-z]", book["author"])
-                and re.fullmatch(r"[0-9a-f]{64}", book["body_sha256"])):
+                and re.fullmatch(r"[0-9a-f]{64}", book["body_sha256"])
+                and re.fullmatch(r"[0-9a-f]{64}", book["clean_sha256"])):
             raise ValueError(f"Invalid selection entry for {book['title']}")
     return books
 
@@ -106,7 +107,7 @@ def download(book):
                 data = response.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
                 raise ValueError("Source file exceeds 8 MiB")
-            return data, clean_book(book, data)
+            return clean_book(book, data).encode("utf-8")
         except (OSError, HTTPException, ValueError) as error:
             if isinstance(error, HTTPError) and error.code in (403, 429):
                 raise
@@ -129,39 +130,43 @@ def publish(path, data):
         os.link(staged, path)
 
 
-def prepare(folder=TARGET, selection=SELECTION, *, offline=False):
+def prepare(folder=TARGET, selection=SELECTION):
+    """Keep only verified narratives. Pinned checksums allow interrupted runs to resume."""
     books = load_selection(selection)
+    if (folder / "clean").exists() or (folder / "raw").exists():
+        raise ValueError(f"Move the previous Gutenberg layout aside before running setup: {folder}")
     seen = {}
     records = []
     downloaded = 0
     for index, book in enumerate(books, 1):
         book_id = book["gutenberg_id"]
-        raw = folder / "raw" / f"{book_id}.txt"
-        clean = folder / "clean" / book["author"] / raw.name
+        path = folder / book["author"] / f"{book_id}.txt"
         try:
-            if raw.is_file():
-                story = clean_book(book, raw.read_bytes())
-            elif offline:
-                raise ValueError(f"Missing offline source {raw}")
+            existing = path.is_file()
+            if existing:
+                content = path.read_bytes()
             else:
                 if downloaded:
                     time.sleep(1)
-                data, story = download(book)
-                publish(raw, data)
+                content = download(book)
                 downloaded += 1
-            words = story.split()
+            if hashlib.sha256(content).hexdigest() != book["clean_sha256"]:
+                if existing:
+                    raise ValueError(f"Local file differs. Move it aside before retrying: {path}")
+                raise ValueError("Cleaned text differs from the reviewed edition")
+            words = content.decode("utf-8").split()
             digest = hashlib.sha256(" ".join(words).encode()).hexdigest()
             if digest in seen:
                 raise ValueError(f"Duplicate of Gutenberg #{seen[digest]}")
             seen[digest] = book_id
-            content = story.encode("utf-8")
-            publish(clean, content)
+            if not existing:
+                publish(path, content)
         except (OSError, HTTPException, ValueError) as error:
             raise ValueError(f"#{book_id} {book['title']}: {error}") from error
         records.append(dict(gutenberg_id=book_id, author=book["author"], title=book["title"],
                             url=f"https://www.gutenberg.org/ebooks/{book_id}", language="en",
-                            path=clean.relative_to(folder).as_posix(), words=len(words),
-                            bytes=len(content), sha256=hashlib.sha256(content).hexdigest()))
+                            path=path.relative_to(folder).as_posix(), words=len(words),
+                            bytes=len(content), sha256=book["clean_sha256"]))
         if index % 10 == 0:
             print(f"Verified {index}/{len(books)} works", flush=True)
 
@@ -178,9 +183,8 @@ def prepare(folder=TARGET, selection=SELECTION, *, offline=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--offline", action="store_true", help="Use only cached raw files.")
-    args = parser.parse_args()
+    parser.parse_args()
     try:
-        prepare(offline=args.offline)
+        prepare()
     except (OSError, ValueError, KeyError, csv.Error) as error:
         parser.exit(1, f"Gutenberg setup failed. {error}\n")

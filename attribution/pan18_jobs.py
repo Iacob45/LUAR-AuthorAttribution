@@ -1,6 +1,5 @@
 """PAN18 import into the active collection."""
 from collections import defaultdict
-from io import BytesIO
 
 from .core import Conflict, fingerprint
 from .jobs import remaining
@@ -8,7 +7,7 @@ from .pan18 import load_catalog
 
 
 def resolve_names(catalog, works):
-    """Reuse manual labels only when all their texts identify one archive author."""
+    """Reuse manual labels only when all their texts identify one PAN18 author."""
     existing = defaultdict(set)
     for digest, (author, _) in works.items():
         existing[author].add(digest)
@@ -27,23 +26,28 @@ def resolve_names(catalog, works):
     return names
 
 
-def import_pan18(jobs, archive, language, split, include_unknown, job_id, deadline):
-    catalog = load_catalog(BytesIO(archive), language, split)
+def import_pan18(jobs, folder, language, split, include_unknown, job_id, deadline):
+    jobs.progress(job_id, stage="validating")
+    catalog = load_catalog(folder, language, split)
     library = jobs.library
 
     def progress(done, total):
         remaining(deadline)
-        jobs.progress(job_id, processed=done, pending_at_start=total)
+        jobs.progress(job_id, stage="enrolling", processed=done, pending_at_start=total)
 
-    with library.lock:
+    if not library.lock.acquire(timeout=remaining(deadline)):
+        raise TimeoutError
+    try:
         names = resolve_names(catalog, library.works)
         groups = {names[key]: texts + (catalog.unknowns[key] if include_unknown else [])
                   for key, texts in catalog.references.items()}
         before = len(library.profiles)
         result = library.add_many(groups, progress=progress)
-        return dict(**result, authors_in_archive=len(groups),
+        return dict(**result, stage="completed", authors_selected=len(groups),
                     authors_added=len(library.profiles) - before,
                     total_authors=len(library.profiles), total_works=len(library.works),
                     references=sum(map(len, catalog.references.values())),
                     unknowns=sum(map(len, catalog.unknowns.values())),
                     aliases={alias: names[key] for alias, key in catalog.aliases.items()})
+    finally:
+        library.lock.release()

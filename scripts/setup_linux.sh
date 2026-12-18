@@ -63,9 +63,10 @@ PY
 echo "Installing the API and PyTorch CUDA 12.8. The first download is several GB."
 "$uv" pip install --python "$python" --only-binary :all: -r requirements-linux.txt
 "$uv" pip check --python "$python"
-"$python" -m attribution.download --pan18
+"$python" -m attribution.download
+"$python" scripts/setup_pan18.py
 "$python" -m attribution.encoder
 
 echo "After startup, use 'Import authors and train' in postman/PAN18.postman_collection.json."
-echo "Select data/pan18.zip in the archive field to import references manually."
+echo "Send '1. Import PAN18 references' with the JSON options to enroll authors."
 exec "$python" main.py

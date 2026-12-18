@@ -14,7 +14,8 @@ def fixture(number="1", text="First sentence.\nSecond sentence.", author="Jane A
     body = f"Title page\nContents\n{text}\nPublisher advertisements"
     book = dict(gutenberg_id=number, author=author, title="Example",
                 first_line="3", last_line=str(len(body.splitlines()) - 1),
-                body_sha256=hashlib.sha256(body.encode()).hexdigest())
+                body_sha256=hashlib.sha256(body.encode()).hexdigest(),
+                clean_sha256=hashlib.sha256((text + "\n").encode()).hexdigest())
     data = (f"Title: Example\nAuthor: {author}\nRelease date: May 1, 2000 [eBook #{number}]\n"
             f"Language: English\n*** START OF THE PROJECT GUTENBERG EBOOK EXAMPLE ***\n\n"
             f"{body}\n\n*** END OF THE PROJECT GUTENBERG EBOOK EXAMPLE ***\nLicence\n")
@@ -66,25 +67,54 @@ class GutenbergTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 setup.clean_book(*fixture(text=text))
 
-    def test_cached_rerun_offline_and_preserve_local_edits(self):
+    def test_flat_layout_rerun_and_preserve_local_edits(self):
         book, data = fixture()
         with patch.object(setup, "load_selection", return_value=[book]), \
-                patch.object(setup, "urlopen", return_value=io.BytesIO(data)) as get:
-            with self.assertRaisesRegex(ValueError, "Missing offline source"):
-                setup.prepare(self.folder, offline=True)
+                patch.object(setup, "urlopen", side_effect=[io.BytesIO(data), io.BytesIO(data)]) as get:
             setup.prepare(self.folder)
+            self.assertCountEqual([p.name for p in self.folder.iterdir()], ["Jane Austen", "manifest.csv"])
             with (self.folder / "manifest.csv").open(encoding="utf-8") as stream:
                 row, = csv.DictReader(stream)
+            self.assertEqual(row["path"], "Jane Austen/1.txt")
             output = self.folder / row["path"]
             self.assertEqual(hashlib.sha256(output.read_bytes()).hexdigest(), row["sha256"])
+            setup.prepare(self.folder)
+            get.assert_called_once()
             output.unlink()
-            setup.prepare(self.folder, offline=True)
+            setup.prepare(self.folder)
             self.assertTrue(output.exists())
             output.write_bytes(b"edited")
             with self.assertRaisesRegex(ValueError, "Local file differs"):
                 setup.prepare(self.folder)
             self.assertEqual(output.read_bytes(), b"edited")
-            get.assert_called_once()
+            self.assertEqual(get.call_count, 2)
+
+    def test_resume_only_missing_books_after_interruption(self):
+        first, data = fixture()
+        second, other = fixture("2", "Another complete work.\nThe end.")
+        with patch.object(setup, "load_selection", return_value=[first, second]), \
+                patch.object(setup, "download", side_effect=[
+                    setup.clean_book(first, data).encode(), OSError("interrupted"),
+                    setup.clean_book(second, other).encode()]) as get, \
+                patch.object(setup.time, "sleep"):
+            with self.assertRaisesRegex(ValueError, "interrupted"):
+                setup.prepare(self.folder)
+            self.assertFalse((self.folder / "manifest.csv").exists())
+            setup.prepare(self.folder)
+            self.assertEqual([call.args[0]["gutenberg_id"] for call in get.call_args_list], ["1", "2", "2"])
+            self.assertTrue((self.folder / "manifest.csv").is_file())
+
+    def test_legacy_layout_and_unexpected_cleaned_hash_do_not_publish(self):
+        book, _ = fixture()
+        with patch.object(setup, "load_selection", return_value=[book]), \
+                patch.object(setup, "download", return_value=b"unexpected") as get:
+            (self.folder / "clean").mkdir()
+            with self.assertRaisesRegex(ValueError, "previous Gutenberg layout"):
+                setup.prepare(self.folder)
+            get.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "Cleaned text differs"):
+                setup.prepare(self.folder / "new")
+            self.assertFalse((self.folder / "new").exists())
 
     def test_duplicate_story_and_no_incomplete_manifest(self):
         first, data = fixture()
@@ -100,7 +130,7 @@ class GutenbergTests(unittest.TestCase):
         book, data = fixture()
         with patch.object(setup, "urlopen", side_effect=[io.BytesIO(b"html"), io.BytesIO(data)]) as get, \
                 patch.object(setup.time, "sleep"):
-            self.assertEqual(setup.download(book)[0], data)
+            self.assertEqual(setup.download(book), setup.clean_book(book, data).encode())
             self.assertNotEqual(get.call_args_list[0].args[0].host, get.call_args_list[1].args[0].host)
         with patch.object(setup, "urlopen", side_effect=HTTPError("url", 429, "", {}, None)) as get:
             with self.assertRaises(HTTPError):

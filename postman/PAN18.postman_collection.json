@@ -13,7 +13,7 @@
   "item": [
     {
       "name": "Benchmark PAN18, PAN20 or Gutenberg",
-      "description": "Choose pan18, pan20 or gutenberg and a protocol (uniform, unequal or both). Only PAN20 accepts and requires sizes, a list of distinct positive multiples of five. The only optional field is seeds, a list of 1 to 10 distinct integers. Omit seeds for one random selection. Starting another benchmark clears the previous job ID, even if the request fails.",
+      "description": "Prepare the dataset on the API server with python scripts/setup_pan18.py, python scripts/setup_pan20.py or python scripts/setup_gutenberg.py. Choose pan18, pan20 or gutenberg and a protocol (uniform, unequal or both). Only PAN20 accepts and requires sizes, a list of distinct positive multiples of five. The only optional field is seeds, a list of 1 to 10 distinct integers. Omit seeds for one random selection. Starting another benchmark clears the previous job ID, even if the request fails.",
       "event": [
         {
           "listen": "prerequest",
@@ -140,15 +140,12 @@
           "request": {
             "method": "POST",
             "url": "{{baseUrl}}/pan18/import",
-            "description": "Under Body > form-data, select data/pan18.zip in the required archive file field. This request extends the active persistent collection. New works invalidate both classifiers. Keep include_unknown=false for evaluation. Setting it to true enrolls the test texts and invalidates their use as held-out queries for this collection.",
+            "description": "Use the prepared data/pan18 folder on the server. Linux setup prepares it automatically. For a separate install, run python scripts/setup_pan18.py on the server. Choose language en, fr, it, pl, sp or all and split all, test or train. The default adds 279 references from 40 English authors. Keep include_unknown false to reserve test texts. Adding works requires retraining both classifiers.",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
-              "mode": "formdata",
-              "formdata": [
-                { "key": "language", "type": "text", "value": "en", "description": "Choose en, fr, it, pl, sp or all." },
-                { "key": "split", "type": "text", "value": "all", "description": "Choose all, test or train." },
-                { "key": "include_unknown", "type": "text", "value": "false", "description": "Keep false to reserve unknown texts for testing." },
-                { "key": "archive", "type": "file", "src": [], "disabled": false, "description": "Required. Select the official data/pan18.zip file." }
-              ]
+              "mode": "raw",
+              "raw": "{\n  \"language\": \"en\",\n  \"split\": \"all\",\n  \"include_unknown\": false\n}",
+              "options": { "raw": { "language": "json" } }
             }
           },
           "event": [{
@@ -156,9 +153,7 @@
             "script": {
               "type": "text/javascript",
               "exec": [
-                "if (pm.response.code === 202) {",
-                "  pm.collectionVariables.set('importJobId', pm.response.json().id);",
-                "}"
+                "pm.collectionVariables.set('importJobId', pm.response.code === 202 ? pm.response.json().id : '');"
               ]
             }
           }]
@@ -168,7 +163,7 @@
           "request": {
             "method": "POST",
             "url": "{{baseUrl}}/gutenberg/import",
-            "description": "Run python scripts/setup_gutenberg.py on the server first. The selected seed provides five references per author for 20 authors. Keep the same seed when repeating the import. Changing it can enroll previous test works. Set include_test to true only to enroll all seven works per author. Training is separate. Once request 2 shows completed, available_tests maps each remaining test ID to its author. Find the text on the server under `data/gutenberg/clean/<author>/<id>.txt`.",
+            "description": "Run python scripts/setup_gutenberg.py on the server first. The selected seed provides five references per author for 20 authors. Keep the same seed when repeating the import. Changing it can enroll previous test works. Set include_test to true only to enroll all seven works per author. Training is separate. Once request 2 shows completed, available_tests maps each remaining test ID to its author. Find the text on the server under `data/gutenberg/<author>/<id>.txt`.",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",

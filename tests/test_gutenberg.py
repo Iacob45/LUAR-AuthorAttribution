@@ -62,26 +62,30 @@ class GutenbergTests(unittest.TestCase):
         with selection.open("w", newline="") as selected, manifest.open("w", newline="") as output:
             ids = csv.writer(selected)
             rows = csv.writer(output)
-            ids.writerow(["gutenberg_id", "author", "title"])
+            ids.writerow(["gutenberg_id", "author", "title", "clean_sha256"])
             rows.writerow(["gutenberg_id", "author", "title", "language", "path", "sha256"])
             for key, book in self.books.items():
-                relative = f"clean/{book.author}/{key}.txt"
+                relative = f"{book.author}/{key}.txt"
                 path = self.folder / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(book.text.encode())
-                ids.writerow([key, book.author, book.title])
+                ids.writerow([key, book.author, book.title, book.sha256])
                 rows.writerow([key, book.author, book.title, "en", relative, book.sha256])
         self.assertEqual(load_books(self.folder, selection), self.books)
         book = self.books["140"]
-        path = self.folder / "clean" / book.author / "140.txt"
+        path = self.folder / book.author / "140.txt"
         path.write_bytes(b"edited")
         with self.assertRaisesRegex(ValueError, "Checksum"):
             load_books(self.folder, selection)
-        # Matching checksums do not legitimize a second copy of an earlier work.
+        # A local edit cannot be hidden by also changing the generated manifest.
         duplicate = self.books["1"].text.replace(" ", "   ")
         path.write_bytes(duplicate.encode())
-        manifest.write_text(manifest.read_text().replace(
-            book.sha256, hashlib.sha256(duplicate.encode()).hexdigest()))
+        digest = hashlib.sha256(duplicate.encode()).hexdigest()
+        manifest.write_text(manifest.read_text().replace(book.sha256, digest))
+        with self.assertRaisesRegex(ValueError, "Invalid Gutenberg manifest"):
+            load_books(self.folder, selection)
+        # Matching checksums do not legitimize a second copy of an earlier work.
+        selection.write_text(selection.read_text().replace(book.sha256, digest))
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             load_books(self.folder, selection)
 

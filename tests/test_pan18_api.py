@@ -1,5 +1,4 @@
 import csv
-import hashlib
 import tempfile
 import time
 import unittest
@@ -29,17 +28,14 @@ class Pan18ApiTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
-        self.archive = root / "pan18.zip"
-        self.archive.write_bytes(b"fixture")
-        self.upload = {"archive": ("pan18.zip", b"fixture", "application/zip")}
-        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
-        checksum = patch("attribution.api.PAN18_HASH", digest)
-        checksum.start()
-        self.addCleanup(checksum.stop)
+        self.folder = root / "pan18"
+        self.folder.mkdir()
+        self.manifest = self.folder / "manifest.csv"
+        self.manifest.write_bytes(b"fixture")
         self.library = Library(Stub(), root / "collection")
         self.library.add("Manual", ["existing"])
         self.reports = root / "reports"
-        self.client = TestClient(create_app(self.library, archive_path=self.archive,
+        self.client = TestClient(create_app(self.library, pan18_dir=self.folder,
                                             report_dir=self.reports))
         self.addCleanup(self.client.close)
         self.catalog = Catalog({"A": ["existing", "another"], "B": ["third"]},
@@ -57,20 +53,24 @@ class Pan18ApiTests(unittest.TestCase):
             time.sleep(.01)
         self.fail("Job timed out")
 
-    def test_import_upload_repeat_and_opt_in_test_works(self):
-        self.archive.unlink()
-        with patch("attribution.pan18_jobs.load_catalog", return_value=self.catalog):
-            first = self.wait(self.client.post("/pan18/import", files=self.upload))
+    def test_import_defaults_repeat_and_opt_in_test_works(self):
+        with patch("attribution.pan18_jobs.load_catalog", return_value=self.catalog) as loader:
+            first = self.wait(self.client.post("/pan18/import"))
+            loader.assert_called_once_with(self.folder, "en", "all")
+            self.assertFalse(first["include_unknown"])
+            self.assertEqual(first["authors_selected"], 2)
+            self.assertEqual((first["processed"], first["pending_at_start"]), (2, 2))
             self.assertEqual(first["aliases"], {"first": "Manual", "other": "B"})
             self.assertEqual((first["added"], first["skipped"], first["authors_added"]), (2, 1, 1))
             self.assertEqual(self.client.get("/authors").json()["authors"], {"Manual": 2, "B": 1})
             self.assertEqual(self.client.get("/jobs/" + first["id"] + "/report").status_code, 404)
             revision = self.library.revision
-            repeat = self.wait(self.client.post("/pan18/import", files=self.upload))
+            repeat = self.wait(self.client.post("/pan18/import", json={}))
             self.assertEqual(repeat["added"], 0)
             self.assertEqual(self.library.revision, revision)
-            full = self.wait(self.client.post("/pan18/import", files=self.upload,
-                                              data={"language": "all", "include_unknown": "true"}))
+            options = {"language": "all", "split": "test", "include_unknown": True}
+            full = self.wait(self.client.post("/pan18/import", json=options))
+            loader.assert_called_with(self.folder, "all", "test")
             self.assertEqual(full["total_works"], 5)
             restarted = Library(Stub(), self.library.folder)
             self.assertEqual(len(restarted.works), 5)
@@ -79,7 +79,7 @@ class Pan18ApiTests(unittest.TestCase):
         self.library.add("Other", ["another"])
         revision = self.library.revision
         with patch("attribution.pan18_jobs.load_catalog", return_value=self.catalog):
-            job = self.wait(self.client.post("/pan18/import", files=self.upload), "failed")
+            job = self.wait(self.client.post("/pan18/import"), "failed")
         self.assertIn("multiple names", job["error"])
         self.assertEqual(self.library.revision, revision)
         self.assertEqual(len(Library(Stub(), self.library.folder).works), 2)
@@ -129,18 +129,30 @@ class Pan18ApiTests(unittest.TestCase):
             self.assertEqual(schema["properties"]["protocol"]["enum"], ["uniform", "unequal", "both"])
 
     def test_input_validation(self):
-        missing = self.client.post("/pan18/import")
-        self.assertEqual(missing.status_code, 422)
-        self.assertEqual(missing.json()["detail"][0]["loc"], ["body", "archive"])
-        self.assertEqual(self.client.post("/pan18/import", files=self.upload,
-                                          data={"language": "xx"}).status_code, 422)
+        schema = self.client.get("/openapi.json").json()["paths"]["/pan18/import"]["post"]
+        self.assertEqual(set(schema["requestBody"]["content"]), {"application/json"})
+        for body in ({"language": "xx"}, {"split": "invalid"}, {"include_unknown": "true"},
+                     {"include_unknown": 1}, {"archive": "pan18.zip"}, {"folder": "elsewhere"}):
+            with self.subTest(body=body):
+                self.assertEqual(self.client.post("/pan18/import", json=body).status_code, 422)
         self.assertEqual(self.client.post("/pan18/import", files={"archive": ("bad.zip", b"bad")})
                          .status_code, 422)
         self.assertEqual(self.client.get("/jobs/unknown/report").status_code, 404)
-        self.archive.unlink()
-        self.assertEqual(self.client.post("/benchmark", json={"dataset": "pan18",
-                                                            "protocol": "uniform"}).status_code, 404)
-        self.assertEqual(self.client.post("/pan18/import").status_code, 422)
+        self.manifest.unlink()
+        for path, body in (("/benchmark", {"dataset": "pan18", "protocol": "uniform"}),
+                           ("/pan18/import", {})):
+            response = self.client.post(path, json=body)
+            self.assertEqual(response.status_code, 404)
+            self.assertIn("scripts/setup_pan18.py", response.json()["detail"])
+
+    def test_failed_manifest_validation_leaves_collection_and_reports_untouched(self):
+        revision = self.library.revision
+        for path, body in (("/benchmark", {"dataset": "pan18", "protocol": "uniform"}),
+                           ("/pan18/import", {})):
+            with self.subTest(path=path), self.assertLogs(level="ERROR"):
+                self.wait(self.client.post(path, json=body), "failed")
+            self.assertEqual(self.library.revision, revision)
+            self.assertFalse(self.reports.exists())
 
     def test_report_local_time_and_same_second_collision(self):
         self.reports.mkdir()
@@ -181,7 +193,7 @@ class Pan18ApiTests(unittest.TestCase):
             response = self.client.post("/benchmark", json=dict(body, seeds=list(range(42, 47))))
             try:
                 self.assertTrue(started.wait(5))
-                self.assertEqual(self.client.post("/pan18/import", files=self.upload).status_code, 409)
+                self.assertEqual(self.client.post("/pan18/import").status_code, 409)
                 self.assertEqual(self.client.get("/jobs/" + response.json()["id"] + "/report")
                                  .status_code, 409)
             finally:
@@ -199,7 +211,7 @@ class Pan18ApiTests(unittest.TestCase):
             self.assertTrue(report.headers["content-type"].startswith("text/csv"))
             self.assertEqual(len(list(csv.DictReader(StringIO(report.text)))), 72)
             quick = self.wait(self.client.post("/benchmark", json=dict(body, protocol="uniform", seeds=[0])))
-            self.assertEqual(loader.call_args.args[1], 0)
+            loader.assert_called_with(self.folder, 0)
             self.assertEqual(quick["completed_scenarios"], 12)
             generated = datetime.fromisoformat(quick["generated_at"])
             self.assertEqual(Path(quick["report_path"]).name,
@@ -207,7 +219,7 @@ class Pan18ApiTests(unittest.TestCase):
             self.assertEqual(len(list(self.reports.glob("*.csv"))), 2)
             # A new API instance can publish another report without overwriting the first.
             self.client.close()
-            self.client = TestClient(create_app(self.library, archive_path=self.archive,
+            self.client = TestClient(create_app(self.library, pan18_dir=self.folder,
                                                 report_dir=self.reports))
             self.addCleanup(self.client.close)
             resumed = self.wait(self.client.post("/benchmark", json=dict(body, protocol="both")))

@@ -154,13 +154,15 @@ def print_summary(summary):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--archive", type=Path, default=Path("data/pan18.zip"))
+    parser.add_argument("--data", type=Path, default=Path("data/pan18"))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--protocol", choices=PROTOCOLS, required=True)
     parser.add_argument("--seed", type=int, help="Reproduce a specific draw instead of sampling afresh.")
     args = parser.parse_args()
     output = args.output or default_output(args.protocol, args.seed)
-    problems = load_problems(args.archive, args.seed)
+    if not (args.data / "manifest.csv").is_file():
+        parser.error(f"Missing manifest in {args.data}. Run scripts/setup_pan18.py first.")
+    problems = load_problems(args.data, args.seed)
     import torch
     import sklearn
     from .encoder import Encoder
@@ -172,7 +174,7 @@ def main():
                             lambda name, scenario: print(name, scenario, flush=True))
     summary = summarize(results)
     report = dict(seed=args.seed, protocol=args.protocol,
-                  archive_sha256=hashlib.sha256(args.archive.read_bytes()).hexdigest(),
+                  dataset_sha256=hashlib.sha256((args.data / "manifest.csv").read_bytes()).hexdigest(),
                   encoder=cache.version, gpu=torch.cuda.get_device_name(), torch=torch.__version__,
                   sklearn=sklearn.__version__, numpy=np.__version__, encodings=len(cache.vectors),
                   manifest=[p.manifest for p in problems], results=results, summary=summary)

@@ -3,6 +3,7 @@ import os
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -28,7 +29,7 @@ class GpuTest(unittest.TestCase):
         from attribution.encoder import Encoder
         encoder = Encoder()
         self.assertTrue(encoder.linear.weight.is_cuda)
-        problem = load_problems("data/pan18.zip", seed=42)[-1]
+        problem = load_problems(Path("data/pan18"), seed=42)[-1]
         with tempfile.TemporaryDirectory() as folder:
             with TestClient(create_app(Library(encoder, folder))) as client:
                 self.assertEqual(client.get("/docs").status_code, 200)
@@ -56,9 +57,7 @@ class GpuTest(unittest.TestCase):
                     self.assertTrue(all(row["author"] in problem.references for row in top))
 
                 # The five manually loaded authors are renumbered in the larger problems.
-                with open("data/pan18.zip", "rb") as archive:
-                    response = client.post("/pan18/import", data={"split": "test"},
-                                           files={"archive": ("pan18.zip", archive)})
+                response = client.post("/pan18/import", json={"split": "test"})
                 job = self.wait_for_job(client, response)
                 self.assertEqual((job["added"], job["skipped"]), (123, 16))
                 self.assertEqual((job["total_authors"], job["total_works"]), (20, 139))

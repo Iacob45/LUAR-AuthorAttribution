@@ -1,4 +1,4 @@
-"""Fetch only the four data files used for LUAR inference, optionally PAN18."""
+"""Fetch the four files used for LUAR inference."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -13,9 +13,6 @@ FILES = {
     "merges.txt": "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5",
     "model.safetensors": "bd895662b8a553eed0270423b8cd7f0ba4d16c92f223a33b081973e1bfd805e4",
 }
-PAN18_URL = ("https://zenodo.org/records/3737849/files/"
-             "pan18-cross-domain-authorship-attribution-dataset.zip?download=1")
-PAN18_HASH = "65bad94b8c6d12aa34863334c2d4eebc4ca5d83e8183f68d0c7c589448808101"
 
 
 def ensure_file(path, url, expected):
@@ -39,10 +36,7 @@ def ensure_file(path, url, expected):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pan18", action="store_true")
-    args = parser.parse_args()
+    parser.parse_args()
     for name, checksum in FILES.items():
         ensure_file(WEIGHTS / name, f"https://huggingface.co/rrivera1849/LUAR-CRUD/resolve/"
                     f"{REVISION}/{name}", checksum)
-    if args.pan18:
-        ensure_file(Path("data/pan18.zip"), PAN18_URL, PAN18_HASH)
