@@ -67,6 +67,6 @@ echo "Installing the API and PyTorch CUDA 12.8. The first download is several GB
 "$python" scripts/setup_pan18.py
 "$python" -m attribution.encoder
 
-echo "After startup, use 'Import authors and train' in postman/PAN18.postman_collection.json."
+echo "After startup, use 'Import authors and train' in postman/LUAR-AuthorAttribution.postman_collection.json."
 echo "Send '1. Import PAN18 references' with the JSON options to enroll authors."
 exec "$python" main.py

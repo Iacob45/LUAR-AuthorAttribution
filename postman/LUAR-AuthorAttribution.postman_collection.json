@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "LUAR · PAN18, PAN20 and Gutenberg",
+    "name": "LUAR Author Attribution",
     "description": "Use Manual enrollment and prediction to upload works and compare rankings. Manual uploads and dataset imports extend the same persistent collection. Benchmarks run in temporary collections. Run one job at a time. Import, training and benchmarking keep separate job IDs.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },

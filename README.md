@@ -21,7 +21,7 @@ bash scripts/setup_linux.sh
 ```
 
 1. Wait for `Uvicorn running on http://127.0.0.1:8000`. The terminal prints the detected GPU and the result of a 512-dimensional CUDA embedding check. A fresh installation starts with zero authors and both classifiers unavailable.
-2. Import [postman/PAN18.postman_collection.json](postman/PAN18.postman_collection.json) into Postman Desktop. Under **Import authors and train**, open **1. Import PAN18 references**. Send the JSON as supplied for 40 English authors across both splits, or change `"split"` to `"test"` for 20 authors. Poll **2** until `completed`.
+2. Import [postman/LUAR-AuthorAttribution.postman_collection.json](postman/LUAR-AuthorAttribution.postman_collection.json) into Postman Desktop. Under **Import authors and train**, open **1. Import PAN18 references**. Send the JSON as supplied for 40 English authors across both splits, or change `"split"` to `"test"` for 20 authors. Poll **2** until `completed`.
 3. Use **3** to list authors. Cosine prediction is available immediately. To enable the two logistic methods, send **4. Train both classifiers**, poll **5** until `completed`, then repeat **3** to verify both readiness flags.
 4. Benchmarks work independently of import and training. To evaluate PAN18, send **1A** in **Benchmark PAN18, PAN20 or Gutenberg**, poll **2** until `completed`, then send **3** to retrieve the CSV. This takes 16 scenarios. The API also saves the file in `output/benchmarks/`. Requests **1C** and **1D** require [optional PAN20 setup](#prepare-pan20). For **1E**, [prepare Gutenberg](#prepare-the-project-gutenberg-corpus) first.
 
@@ -133,7 +133,7 @@ Startup loads LUAR-CRUD on CUDA and restores the local profiles and compatible c
 
 ## Enroll authors and compare predictions
 
-Open [FastAPI /docs](http://127.0.0.1:8000/docs) and choose **Try it out**, or import the [Postman collection](postman/PAN18.postman_collection.json). The collection covers all ten API operations.
+Open [FastAPI /docs](http://127.0.0.1:8000/docs) and choose **Try it out**, or import the [Postman collection](postman/LUAR-AuthorAttribution.postman_collection.json). The collection covers all ten API operations.
 
 ### Manual enrollment and prediction in Postman
 
@@ -191,7 +191,7 @@ if ($job.status -eq 'completed') {
 
 ## Run benchmarks and imports in Postman
 
-Import the [Postman collection](postman/PAN18.postman_collection.json) and set `baseUrl` to `http://127.0.0.1:8000`. Restart the API after updating the code. In **Benchmark PAN18, PAN20 or Gutenberg**, send one start request (1A–1E), poll **2. Check benchmark status** until `completed`, then send **3. Download CSV report**. The collection saves the job ID from HTTP 202. Training, import and benchmarking share a single job slot. Starting another job while one is running returns HTTP 409.
+Import the [Postman collection](postman/LUAR-AuthorAttribution.postman_collection.json) and set `baseUrl` to `http://127.0.0.1:8000`. Restart the API after updating the code. In **Benchmark PAN18, PAN20 or Gutenberg**, send one start request (1A–1E), poll **2. Check benchmark status** until `completed`, then send **3. Download CSV report**. The collection saves the job ID from HTTP 202. Training, import and benchmarking share a single job slot. Starting another job while one is running returns HTTP 409.
 
 ### Generate a benchmark CSV
 
