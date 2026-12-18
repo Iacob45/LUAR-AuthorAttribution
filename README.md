@@ -133,23 +133,33 @@ Startup loads LUAR-CRUD on CUDA and restores the local profiles and compatible c
 
 ## Enroll authors and compare predictions
 
-Open [FastAPI /docs](http://127.0.0.1:8000/docs) and choose **Try it out**, or import the [Postman collection](postman/PAN18.postman_collection.json). The collection covers all nine API operations.
+Open [FastAPI /docs](http://127.0.0.1:8000/docs) and choose **Try it out**, or import the [Postman collection](postman/PAN18.postman_collection.json). The collection covers all ten API operations.
 
 ### Manual enrollment and prediction in Postman
 
 1. Open **Manual enrollment and prediction → 1. Add or extend an author**. Under **Body → form-data**, enter the author's `name` and select one or more UTF-8 `.txt` works under `files`. Send one request per author. Check `added` and `skipped` in the response. This request finishes directly and has no job ID.
-2. Open **2. Predict the author** in the same folder. Under **Body → raw → JSON**, replace the example text with a work you kept out of enrollment. Send with `"method": "cosine"`. You can start here if you already imported authors.
-3. To compare classifiers, open **Import authors and train**. Check **3** for at least two authors, send **4** to train and poll **5** until `completed`. Return to **2. Predict the author** and resend the same text twice, changing only `method` to `logistic` and then `logistic_balanced`.
+2. Choose a prediction request in the same folder. If you already imported authors, start here. Use `cosine` for the first prediction.
+   - **2. Predict the author from text** accepts a passage under **Body → raw → JSON**.
+   - **3. Predict the author from file** accepts one UTF-8 `.txt` file up to 2 MiB. Under **Body → form-data**, click **Select Files** in the `file` row and choose a work you kept out of enrollment. Leave `method` as a text field. Postman sets the multipart boundary automatically.
+3. To compare classifiers, open **Import authors and train**. Check **3** for at least two authors, send **4** to train and poll **5** until `completed`. Return to the prediction request and resend the same text or file twice, changing only `method` to `logistic` and then `logistic_balanced`.
 
 ### API request details
 
 1. **Upload works** with `POST /authors`. Use multipart form data with a case-sensitive `name` field and one or more `files` fields. Each UTF-8 `.txt` file should contain one complete work of up to 2 MiB. Reuse a name to extend its profile. After whitespace normalization, the API skips duplicates for the same author and returns HTTP 409 for conflicting authors. The response includes `added`, `skipped`, `extraction_s` and `update_s`.
 2. **Check the collection** with `GET /authors`. It returns each author's distinct work count, `classifier_ready` for standard regression and `balanced_ready` for weighted regression.
-3. **Predict immediately** with `POST /predict` using the JSON body below. The default method is `cosine`.
+3. **Predict immediately** with `POST /predict` using JSON or `POST /predict/file` using multipart form data. Both return `method` and up to three ranked `candidates` with an `author` and `score` each. The default method is `cosine`. Prediction does not enroll the work or change the trained models.
 4. **Train** with `POST /train` once the collection has at least two authors. The server returns HTTP 202 and a job `id`. Poll `GET /jobs/{job_id}` while the status is `running`. The possible final states are `completed`, `failed`, `timed_out` and `stale`. Only one job can run at a time. Job history lasts for the server session.
-5. **Compare** after the job completes. A single job fits both classifiers. Send the same text to `POST /predict` with `method` set to `cosine`, `logistic` and `logistic_balanced` in turn. Adding a distinct work updates the cosine profile immediately and invalidates both classifiers (HTTP 409) until the next successful training job. If the collection changes during training, the server discards both stale fits.
+5. **Compare** after the job completes. A single job fits both classifiers. Use the same input on either prediction endpoint with `method` set to `cosine`, `logistic` and `logistic_balanced` in turn. Adding a distinct work updates the cosine profile immediately and invalidates both classifiers (HTTP 409) until the next successful training job. If the collection changes during training, the server discards both stale fits.
 
 **Upgrading an existing collection.** Restart the API to load the updated code. A compatible older `logistic.npz` still supports standard prediction. Run `POST /train` once to enable `logistic_balanced` without uploading the works again.
+
+Example file prediction in PowerShell, after enrolling the relevant authors
+
+```powershell
+curl.exe -F "file=@data/gutenberg/Jane Austen/946.txt" -F "method=cosine" http://127.0.0.1:8000/predict/file
+```
+
+The upload field is `file` for a single prediction and `files` for enrollment. The API accepts UTF-8 with or without a byte order mark. It returns HTTP 413 for an oversized file, 415 for an unsupported extension and 422 for a missing or repeated file, invalid text or an unsupported method. HTTP 409 means the collection is empty or the requested classifier needs training.
 
 Example request body for `POST /predict`
 
@@ -278,12 +288,7 @@ The import extends the persistent collection in one update. It skips existing wo
 
 The JSON fields are optional and default to the values shown above. Repeat the same import to skip enrolled works and preserve trained classifiers. A different integer `seed` can add works previously held out. Set `include_test` to `true` only to enroll all seven books per author. Imports are additive. Switching back to `false` keeps previously imported works. A label conflict fails the job without publishing a partial collection. New works require retraining for logistic predictions.
 
-For a seed-42 example, verify that `available_tests` lists `946` for Jane Austen. To use *Lady Susan* in Postman, copy the JSON with PowerShell, paste it into **Body → raw → JSON** in **Manual enrollment and prediction → 2. Predict the author**, then change only `method` to compare rankings.
-
-```powershell
-$file = '.\data\gutenberg\Jane Austen\946.txt'
-@{ text = Get-Content -LiteralPath $file -Raw -Encoding UTF8; method = 'cosine' } | ConvertTo-Json | Set-Clipboard
-```
+For a seed-42 example, check that `available_tests` lists `946` for Jane Austen. In **Manual enrollment and prediction → 3. Predict the author from file**, select `data/gutenberg/Jane Austen/946.txt` (*Lady Susan*). Keep the file selected and change only `method` to compare rankings.
 
 ### Use PAN18 files for manual tests
 
@@ -300,12 +305,7 @@ The folder identifies the split, language and author. Replace hyphens with colon
 - Upload `known*.txt` with `POST /authors` for manual enrollment.
 - Reserve `problem*-unknown*.txt` for predictions. The filename records the first problem where the text appeared. Use the manifest's `role` column to distinguish references from test works in either split.
 
-To paste a test file into **Manual enrollment and prediction → 2. Predict the author** as **Body → raw → JSON**, copy a complete request with PowerShell. Change only `method` to compare predictions on the same text.
-
-```powershell
-$file = '.\data\pan18\pan18-test-en-candidate00008\problem00001-unknown00064.txt'
-@{ text = Get-Content -LiteralPath $file -Raw -Encoding UTF8; method = 'cosine' } | ConvertTo-Json | Set-Clipboard
-```
+In **Manual enrollment and prediction → 3. Predict the author from file**, select `data/pan18/pan18-test-en-candidate00008/problem00001-unknown00064.txt` under **Body → form-data → file**. Use this example after importing the English test split with `include_unknown` set to `false`.
 
 ## How the methods work
 
@@ -464,7 +464,7 @@ $env:LUAR_GPU_TEST = '1'
 Remove-Item Env:LUAR_GPU_TEST
 ```
 
-The first run skips the GPU test by default. The second uses the real encoder and 16 PAN18 works to exercise the FastAPI endpoints, compare all three methods and reload the saved profiles and classifiers from a temporary directory.
+The first run skips the GPU test by default. The second uses the real encoder and 16 PAN18 works to exercise the FastAPI endpoints, compare file and JSON rankings and scores for all three methods and reload the saved profiles and classifiers from a temporary directory.
 
 ---
 

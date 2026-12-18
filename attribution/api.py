@@ -4,13 +4,13 @@ from functools import partial
 from pathlib import Path
 from typing import List, Literal, Optional, Union
 
-from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, StrictBool, StrictInt, StrictStr, conint, validator
 
 from .benchmark import PROTOCOLS
 from .benchmark_jobs import benchmark_pan18, benchmark_pan20
-from .core import Conflict, Library
+from .core import Conflict, Library, clean
 from .gutenberg import DATA as GUTENBERG_DATA, OUTPUT as GUTENBERG_OUTPUT
 from .gutenberg_jobs import benchmark_gutenberg, import_gutenberg
 from .jobs import Jobs
@@ -18,11 +18,12 @@ from .pan18_jobs import import_pan18
 from .scalability import PAN20_PROTOCOLS
 
 MAX_BYTES = 2 * 1024 * 1024
+PredictionMethod = Literal["cosine", "logistic", "logistic_balanced"]
 
 
 class Query(BaseModel):
     text: StrictStr
-    method: Literal["cosine", "logistic", "logistic_balanced"] = "cosine"
+    method: PredictionMethod = "cosine"
 
 
 class BenchmarkRequest(BaseModel):
@@ -72,6 +73,27 @@ class Pan20Benchmark(BenchmarkRequest):
         ..., min_items=1, unique_items=True)
 
 
+def read_work(upload: UploadFile) -> str:
+    """Apply the same upload limits and UTF-8 decoding to enrollment and prediction."""
+    if not (upload.filename or "").lower().endswith(".txt"):
+        raise HTTPException(415, "Expected .txt files")
+    data = upload.file.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise HTTPException(413, "Maximum size per work is 2 MiB")
+    try:
+        return clean(data.decode("utf-8-sig"))
+    except UnicodeDecodeError:
+        raise HTTPException(422, "Expected UTF-8 text") from None
+
+
+async def require_one_file(request: Request):
+    # FastAPI otherwise binds only the last upload when a field is repeated.
+    form = await request.form()
+    if len(form.getlist("file")) != 1 or any(
+            key != "file" and not isinstance(value, str) for key, value in form.multi_items()):
+        raise HTTPException(422, "Provide exactly one file in the file field")
+
+
 def require_manifest(folder, dataset):
     if not (folder / "manifest.csv").is_file():
         raise HTTPException(404, f"Run python scripts/setup_{dataset}.py first")
@@ -106,18 +128,7 @@ def create_app(library=None, *, pan18_dir=Path("data/pan18"),
     @app.post("/authors")
     def add_author(name: str = Form(...), files: List[UploadFile] = File(...)):
         """Create or extend a profile with one UTF-8 .txt file per work."""
-        texts = []
-        for upload in files:
-            if not (upload.filename or "").lower().endswith(".txt"):
-                raise HTTPException(415, "Expected .txt files")
-            data = upload.file.read(MAX_BYTES + 1)
-            if len(data) > MAX_BYTES:
-                raise HTTPException(413, "Maximum size per work is 2 MiB")
-            try:
-                texts.append(data.decode("utf-8-sig"))
-            except UnicodeDecodeError:
-                raise HTTPException(422, "Expected UTF-8 text")
-        return library.add(name, texts)
+        return library.add(name, [read_work(upload) for upload in files])
 
     @app.post("/train", status_code=202)
     def train():
@@ -183,11 +194,20 @@ def create_app(library=None, *, pan18_dir=Path("data/pan18"),
             raise HTTPException(404, "Report file no longer available")
         return FileResponse(path, media_type="text/csv", filename=path.name)
 
+    def rank(text, method):
+        return {"method": method, "candidates": library.predict(text, method)}
+
     @app.post("/predict")
     def predict(query: Query):
         """Rank up to three authors by cosine similarity or either classifier's probability."""
         if len(query.text.encode("utf-8")) > MAX_BYTES:
             raise HTTPException(413, "Maximum size is 2 MiB")
-        return {"method": query.method, "candidates": library.predict(query.text, query.method)}
+        return rank(query.text, query.method)
+
+    @app.post("/predict/file", dependencies=[Depends(require_one_file)])
+    def predict_file(file: UploadFile = File(..., description="One UTF-8 .txt file up to 2 MiB."),
+                     method: PredictionMethod = Form("cosine")):
+        """Rank up to three authors without adding the uploaded work to the collection."""
+        return rank(read_work(file), method)
 
     return app

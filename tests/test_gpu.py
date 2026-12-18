@@ -46,6 +46,9 @@ class GpuTest(unittest.TestCase):
                 query = {"text": problem.tests[0][1]}
                 original = client.post("/predict", json=query).json()["candidates"]
                 self.assertEqual(len(original), 3)
+                upload = {"file": ("unknown.txt", query["text"].encode("utf-8"))}
+                self.assertEqual(client.post("/predict/file", files=upload).json(),
+                                 {"method": "cosine", "candidates": original})
                 job = self.wait_for_job(client, client.post("/train"))
                 self.assertEqual(job["works"], 16)
             with TestClient(create_app(Library(encoder, folder))) as client:
@@ -55,6 +58,8 @@ class GpuTest(unittest.TestCase):
                     top = client.post("/predict", json=query).json()["candidates"]
                     self.assertEqual(len(top), 3)
                     self.assertTrue(all(row["author"] in problem.references for row in top))
+                    result = client.post("/predict/file", files=upload, data={"method": method})
+                    self.assertEqual(result.json(), {"method": method, "candidates": top})
 
                 # The five manually loaded authors are renumbered in the larger problems.
                 response = client.post("/pan18/import", json={"split": "test"})

@@ -243,7 +243,7 @@
           }
         },
         {
-          "name": "2. Predict the author",
+          "name": "2. Predict the author from text",
           "request": {
             "method": "POST",
             "url": "{{baseUrl}}/predict",
@@ -253,6 +253,21 @@
               "mode": "raw",
               "raw": "{\n  \"text\": \"The rain had stopped by the time we reached the station.\",\n  \"method\": \"cosine\"\n}",
               "options": { "raw": { "language": "json" } }
+            }
+          }
+        },
+        {
+          "name": "3. Predict the author from file",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/predict/file",
+            "description": "In Body > form-data, select a single held-out UTF-8 .txt file up to 2 MiB. Use cosine after enrollment. After training, keep the same file and change only method to logistic or logistic_balanced. The response lists up to three candidates. Prediction leaves the collection unchanged.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "file", "type": "file", "src": [], "description": "Required. Select one .txt file, for example data/gutenberg/Jane Austen/946.txt if ID 946 is in available_tests." },
+                { "key": "method", "type": "text", "value": "cosine", "description": "Choose cosine (default), logistic or logistic_balanced." }
+              ]
             }
           }
         }
